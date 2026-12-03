@@ -1,0 +1,438 @@
+{
+  "info": {
+    "_postman_id": "1fd18766-ca90-46b7-bc4f-e54b113fdfee",
+    "name": "LedTec Automation Script",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "10491027"
+  },
+  "item": [
+    {
+      "name": "Get All Products URLs List",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "// Parse response HTML\r",
+              "let html = pm.response.text();\r",
+              "\r",
+              "// Extract all product detail links using RegEx\r",
+              "let matches = [...html.matchAll(/\\/artikel\\/(\\d+)/g)];\r",
+              "let productIds = [...new Set(matches.map(m => m[1]))]; // remove duplicates\r",
+              "\r",
+              "if (!productIds.length) {\r",
+              "    console.log(\"❌ No product IDs found.\");\r",
+              "    pm.execution.setNextRequest(null);\r",
+              "} else {\r",
+              "    console.log(`✅ Found ${productIds.length} product IDs`);\r",
+              "\r",
+              "    // Store list and start at index 0\r",
+              "    pm.collectionVariables.set(\"product_ids\", JSON.stringify(productIds));\r",
+              "    pm.collectionVariables.set(\"current_index\", \"0\");\r",
+              "\r",
+              "    // Set next request\r",
+              "    pm.execution.setNextRequest(\"Compare Product\");\r",
+              "}"
+            ],
+            "type": "text/javascript",
+            "packages": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://rest-ledtec.pdcloud.eu/rest/tincx/0000000000/artikel",
+          "protocol": "https",
+          "host": [
+            "rest-ledtec",
+            "pdcloud",
+            "eu"
+          ],
+          "path": [
+            "rest",
+            "tincx",
+            "0000000000",
+            "artikel"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Compare Product",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "let productIds = JSON.parse(pm.collectionVariables.get(\"product_ids\") || \"[]\");\r",
+              "let index = parseInt(pm.collectionVariables.get(\"current_index\") || \"0\");\r",
+              "\r",
+              "if (index >= productIds.length) {\r",
+              "    console.log(\"✅ All products processed.\");\r",
+              "    pm.execution.setNextRequest(null);\r",
+              "} else {\r",
+              "    let currentId = productIds[index];\r",
+              "    pm.variables.set(\"product_id\", currentId); // used in request URL\r",
+              "    console.log(`🔁 Processing product #${index + 1}/${productIds.length} → ID: ${currentId}`);\r",
+              "}"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "// Step 1: Extract from Rest API HTML\r",
+              "let html = pm.response.text();\r",
+              "\r",
+              "// Extract fields using RegEx\r",
+              "let legacy = {\r",
+              "    code: (html.match(/<td>Code<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    name_de: (html.match(/<td>Name_de<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    name_it: (html.match(/<td>Name_it<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    name_en: (html.match(/<td>Name_en<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    description_de: (html.match(/<td>Description_de<\\/td><td>([\\s\\S]*?)<\\/td>/i) || [])[1]\r",
+              "        ?.replace(/<br\\s*\\/?>/gi, '\\n')\r",
+              "        .replace(/&nbsp;/g, ' ')\r",
+              "        .trim() || \"\",\r",
+              "    description_en: (html.match(/<td>Description_en<\\/td><td>([\\s\\S]*?)<\\/td>/i) || [])[1]\r",
+              "        ?.replace(/<br\\s*\\/?>/gi, '\\n')\r",
+              "        .replace(/&nbsp;/g, ' ')\r",
+              "        .trim() || \"\",\r",
+              "    description_it: (html.match(/<td>Description_it<\\/td><td>([\\s\\S]*?)<\\/td>/i) || [])[1]\r",
+              "        ?.replace(/<br\\s*\\/?>/gi, '\\n')\r",
+              "        .replace(/&nbsp;/g, ' ')\r",
+              "        .trim() || \"\",\r",
+              "    ean: (html.match(/<td>Ean<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    verfuegbar: (html.match(/<td>Verfuegbar<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    nettoverfuegbarkeit: (html.match(/<td>Nettoverfuegbarkeit<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    nettogewicht: (html.match(/<td>Nettogewicht<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    bruttopreis: (html.match(/<td>Bruttopreis<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim(),\r",
+              "    vkpreis: (html.match(/<td>VkPreis<\\/td><td>(.*?)<\\/td>/) || [])[1]?.trim()\r",
+              "};\r",
+              "\r",
+              "// console.log(\"📄 ERP Data:\", legacy);\r",
+              "\r",
+              "if (!legacy.code) {\r",
+              "    console.log(\"❌ Could not extract product code.\");\r",
+              "    return;\r",
+              "}\r",
+              "\r",
+              "// Inline token handler for Shopware\r",
+              "const getShopwareToken = () => {\r",
+              "    return new Promise((resolve) => {\r",
+              "        const existingToken = pm.environment.get(\"shopware_token\");\r",
+              "        const expiry = pm.environment.get(\"shopware_token_expiry\");\r",
+              "\r",
+              "        if (existingToken && expiry && Date.now() < parseInt(expiry)) {\r",
+              "            // console.log(\"✅ Using cached Shopware token\");\r",
+              "            return resolve(existingToken);\r",
+              "        }\r",
+              "\r",
+              "        // console.log(\"🔁 Refreshing Shopware token...\");\r",
+              "\r",
+              "        pm.sendRequest({\r",
+              "            url: 'https://ledtec.tincx.eu/api/oauth/token',\r",
+              "            method: 'POST',\r",
+              "            header: { 'Content-Type': 'application/json' },\r",
+              "            body: {\r",
+              "                mode: 'raw',\r",
+              "                raw: JSON.stringify({\r",
+              "                    client_id: 'SWIAOUPGB3BTDM5KYTV4RTZSEA',\r",
+              "                    client_secret: 'akR3RnpCR2gwbkowQllpUkNFOUM2T0F4NDkxWVZEU0VYNGZNRlk',\r",
+              "                    grant_type: 'client_credentials'\r",
+              "                })\r",
+              "            }\r",
+              "        }, (err, res) => {\r",
+              "            if (err) {\r",
+              "                console.log(\"❌ Failed to fetch Shopware token:\", err);\r",
+              "                return resolve(null);\r",
+              "            }\r",
+              "\r",
+              "            const json = res.json();\r",
+              "            const token = json.access_token;\r",
+              "            const expiresIn = json.expires_in;\r",
+              "\r",
+              "            pm.environment.set(\"shopware_token\", token);\r",
+              "            pm.environment.set(\"shopware_token_expiry\", (Date.now() + (expiresIn * 1000 - 5000)).toString());\r",
+              "\r",
+              "            // console.log(\"✅ Fetched new Shopware token\");\r",
+              "            resolve(token);\r",
+              "        });\r",
+              "    });\r",
+              "};\r",
+              "\r",
+              "// Step 2: Get token and call Shopware\r",
+              "getShopwareToken().then((token) => {\r",
+              "    if (!token) {\r",
+              "        console.log(\"❌ No Shopware token available, aborting...\");\r",
+              "        return;\r",
+              "    }\r",
+              "\r",
+              "    pm.sendRequest({\r",
+              "        url: 'https://ledtec.tincx.eu/api/search/product',\r",
+              "        method: 'POST',\r",
+              "        header: {\r",
+              "            'Content-Type': 'application/json',\r",
+              "            'Authorization': 'Bearer ' + token\r",
+              "        },\r",
+              "        body: {\r",
+              "            mode: 'raw',\r",
+              "            raw: JSON.stringify({\r",
+              "                page: 1,\r",
+              "                limit: 96,\r",
+              "                filter: [\r",
+              "                    {\r",
+              "                        type: \"equalsAny\",\r",
+              "                        field: \"productNumber\",\r",
+              "                        value: legacy.code\r",
+              "                    }\r",
+              "                ],\r",
+              "                associations: {\r",
+              "                    translations: {}\r",
+              "                },\r",
+              "                \"total-count-mode\": 1\r",
+              "            })\r",
+              "        }\r",
+              "    }, function (err, res) {\r",
+              "        if (err) {\r",
+              "            console.log(\"❌ Error while calling Shopware API:\", err);\r",
+              "            return;\r",
+              "        }\r",
+              "\r",
+              "        let swData = res.json();\r",
+              "        if (!swData || !swData.data || swData.data.length === 0) {\r",
+              "            console.log(\"❌ No product found in Shopware.\");\r",
+              "            return;\r",
+              "        }\r",
+              "\r",
+              "        let sw = swData.data[0].attributes;\r",
+              "        let included = swData.included || [];\r",
+              "        let price = sw.price[0];\r",
+              "\r",
+              "        let shopware = {\r",
+              "            code: sw.productNumber,\r",
+              "            ean: sw.ean,\r",
+              "            avail_stock: sw.availableStock?.toString(),\r",
+              "            stock: sw.stock?.toString(),\r",
+              "            weight: sw.weight?.toString(),\r",
+              "            gross: price.gross?.toString(),\r",
+              "            net: price.net?.toString()\r",
+              "        };\r",
+              "\r",
+              "        const decodeHtmlEntities = (str) => {\r",
+              "            if (!str) return \"\";\r",
+              "            return str\r",
+              "                .replace(/&nbsp;/g, ' ')\r",
+              "                .replace(/&amp;/g, '&')\r",
+              "                .replace(/&lt;/g, '<')\r",
+              "                .replace(/&gt;/g, '>')\r",
+              "                .replace(/&quot;/g, '\"')\r",
+              "                .replace(/&#39;/g, \"'\")\r",
+              "                .replace(/&#x27;/g, \"'\")\r",
+              "                .replace(/\\s+/g, ' ')\r",
+              "                .trim();\r",
+              "        };\r",
+              "\r",
+              "        // Step 3: Field Comparison Helper\r",
+              "        const compareField = (label, legacyVal, swVal) => {\r",
+              "            let lvRaw = (legacyVal !== null && legacyVal !== undefined) ? legacyVal.toString().trim() : \"\";\r",
+              "            let svRaw = (swVal !== null && swVal !== undefined) ? swVal.toString().trim() : \"\";\r",
+              "\r",
+              "            const lv = decodeHtmlEntities(lvRaw);\r",
+              "            const sv = decodeHtmlEntities(svRaw);\r",
+              "\r",
+              "            let match = false;\r",
+              "\r",
+              "            if (label === \"Stock\" || label === \"Available Stock\") {\r",
+              "                match = (\r",
+              "                    (lv === \"\" && (sv === \"0\" || sv === 0)) ||\r",
+              "                    (lv === sv) ||\r",
+              "                    (Number(lv) === Number(sv))\r",
+              "                );\r",
+              "            } else if (label === \"Weight\") {\r",
+              "                match = (\r",
+              "                    (lv === \"0\" && (sv === \"\" || sv === \"null\" || sv === null)) ||\r",
+              "                    (lv === sv) ||\r",
+              "                    (Number(lv) === Number(sv))\r",
+              "                );\r",
+              "            } else {\r",
+              "                match = lv === sv;\r",
+              "            }\r",
+              "\r",
+              "            // if (match) {\r",
+              "            //     // console.log(`✅ ${label} matched: ERP(${lv}) | Shopware(${sv})`);\r",
+              "            //     pm.test(`✅ ${label} matches`, () => {\r",
+              "            //         pm.expect(sv).to.eql(lv);\r",
+              "            //     });\r",
+              "            // } else {\r",
+              "            //     console.log(`❌ ${label} mismatched.\\nERP: ${lv}\\nShopware: ${sv}`);\r",
+              "            //     pm.test(`❌ ${label} Mismatch`, () => {\r",
+              "            //         pm.expect(sv).to.eql(lv);\r",
+              "            //     });\r",
+              "            // }\r",
+              "\r",
+              "            if (!match) {\r",
+              "                const productId = legacy.code;\r",
+              "                console.log(`❌ ${label} mismatched.\\nERP: ${lv}\\nShopware: ${sv}\\nProduct ID: ${productId}`);\r",
+              "                pm.test(`❌ ${label} mismatch | ID: ${productId}`, () => {\r",
+              "                pm.expect(sv).to.eql(lv);\r",
+              "            });\r",
+              "            }\r",
+              "        };\r",
+              "\r",
+              "        // Step 4: Compare fields\r",
+              "        compareField(\"Product Code\", legacy.code, shopware.code);\r",
+              "        compareField(\"EAN\", legacy.ean, shopware.ean);\r",
+              "        compareField(\"Stock\", legacy.verfuegbar, shopware.stock);\r",
+              "        //compareField(\"Available Stock\", legacy.nettoverfuegbarkeit, shopware.avail_stock);\r",
+              "        compareField(\"Weight\", legacy.nettogewicht, shopware.weight);\r",
+              "        compareField(\"Gross Price\", legacy.bruttopreis, shopware.gross);\r",
+              "        compareField(\"Net Price\", legacy.vkpreis, shopware.net);\r",
+              "\r",
+              "        // Step 5: Handle translations\r",
+              "        const translations = included.filter(obj => obj.type === \"product_translation\");\r",
+              "\r",
+              "        const languageMapping = {\r",
+              "            '2fbb5fe2e29a4d70aa5854ce7ce3e20b': { label: 'DE', name: legacy.name_de, description: legacy.description_de },\r",
+              "            'ed172e9ddb134b0bbec6e82ebdfa6fd9': { label: 'EN', name: legacy.name_en, description: legacy.description_en },\r",
+              "            '22776c93c874477c86c383e8149907c3': { label: 'IT', name: legacy.name_it, description: legacy.description_it },\r",
+              "        };\r",
+              "\r",
+              "        translations.forEach((t, index) => {\r",
+              "            const langId = t.attributes.languageId;\r",
+              "            const mapping = languageMapping[langId];\r",
+              "\r",
+              "            if (mapping) {\r",
+              "                console.log(`🌍 Translation [${index + 1}] → ${mapping.label}`);\r",
+              "                compareField(`Name_${mapping.label}`, mapping.name, t.attributes.name);\r",
+              "                compareField(`Desc_${mapping.label}`, mapping.description, t.attributes.description);\r",
+              "            } else {\r",
+              "                console.log(`⚠️ Unknown languageId (${langId}) in product_translation[${index}]`);\r",
+              "            }\r",
+              "        });\r",
+              "    });\r",
+              "});\r",
+              "\r",
+              "\r",
+              "// Proceed to next product\r",
+              "let index = parseInt(pm.collectionVariables.get(\"current_index\") || \"0\") + 1;\r",
+              "let productIds = JSON.parse(pm.collectionVariables.get(\"product_ids\") || \"[]\");\r",
+              "\r",
+              "pm.collectionVariables.set(\"current_index\", index.toString());\r",
+              "\r",
+              "if (index >= productIds.length) {\r",
+              "    console.log(\"🎉 Comparison complete for all products.\");\r",
+              "    pm.execution.setNextRequest(null);\r",
+              "} else {\r",
+              "    pm.execution.setNextRequest(\"Compare Product\");\r",
+              "}"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "digest",
+          "digest": [
+            {
+              "key": "password",
+              "value": "hjUqR2=3I0f03o)M",
+              "type": "string"
+            },
+            {
+              "key": "username",
+              "value": "Tincx",
+              "type": "string"
+            },
+            {
+              "key": "algorithm",
+              "value": "MD5",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://rest-ledtec.pdcloud.eu/rest/tincx/0000000000/artikel/{{product_id}}",
+          "protocol": "https",
+          "host": [
+            "rest-ledtec",
+            "pdcloud",
+            "eu"
+          ],
+          "path": [
+            "rest",
+            "tincx",
+            "0000000000",
+            "artikel",
+            "{{product_id}}"
+          ]
+        }
+      },
+      "response": []
+    }
+  ],
+  "auth": {
+    "type": "digest",
+    "digest": [
+      {
+        "key": "username",
+        "value": "Tincx",
+        "type": "string"
+      },
+      {
+        "key": "password",
+        "value": "hjUqR2=3I0f03o)M",
+        "type": "string"
+      },
+      {
+        "key": "algorithm",
+        "value": "MD5",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "exec": [
+          ""
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "exec": [
+          ""
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "product_ids",
+      "value": ""
+    },
+    {
+      "key": "current_index",
+      "value": ""
+    }
+  ]
+}
